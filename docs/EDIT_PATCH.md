@@ -47,7 +47,9 @@ least one removed or added line to be a change.
 == Execution contract
 
 1. The complete patch is parsed before the file is modified. Syntax errors
-   report the patch line and hunk.
+   report the hunk, the patch line, the line within the hunk, and the literal
+   offending line. Trailing text or external patch markers such as
+   `*** End Patch` after a hunk are rejected with an explicit message.
 2. All hunks are resolved against the original file snapshot. Matching is
    exact after LF/CRLF normalization: no fuzzy matching, Unicode folding, or
    indentation normalization is applied.

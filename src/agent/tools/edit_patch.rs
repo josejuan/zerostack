@@ -110,13 +110,13 @@ impl HunkBuilder {
         };
         if hunk.old_lines().is_empty() {
             return Err(ToolError::Msg(format!(
-                "Hunk {} (line {}): hunk has no context or removed lines; an exact anchor is required.",
+                "Hunk {} (patch line {}): hunk has no context or removed lines; an exact anchor is required.",
                 hunk.index, hunk.patch_line
             )));
         }
         if !hunk.has_change() {
             return Err(ToolError::Msg(format!(
-                "Hunk {} (line {}): hunk has no changes; add at least one '-' or '+' line.",
+                "Hunk {} (patch line {}): hunk has no changes; add at least one '-' or '+' line.",
                 hunk.index, hunk.patch_line
             )));
         }
@@ -124,11 +124,16 @@ impl HunkBuilder {
     }
 }
 
+fn is_residual_marker(line: &str) -> bool {
+    line.starts_with("***")
+}
+
 fn parse_patch(raw: &str) -> Result<Vec<PatchHunk>, ToolError> {
     let normalized = raw.replace("\r\n", "\n");
     let mut hunks = Vec::new();
     let mut current: Option<HunkBuilder> = None;
     let mut hunk_count = 0usize;
+    let mut hunk_line = 0usize;
 
     for (idx, line) in normalized.lines().enumerate() {
         let line_num = idx + 1;
@@ -137,6 +142,7 @@ fn parse_patch(raw: &str) -> Result<Vec<PatchHunk>, ToolError> {
                 hunks.push(builder.finish()?);
             }
             hunk_count += 1;
+            hunk_line = 0;
             current = Some(HunkBuilder {
                 index: hunk_count,
                 patch_line: line_num,
@@ -149,13 +155,26 @@ fn parse_patch(raw: &str) -> Result<Vec<PatchHunk>, ToolError> {
             if line.trim().is_empty() {
                 continue;
             }
+            if is_residual_marker(line) {
+                return Err(ToolError::Msg(format!(
+                    "Line {line_num}: unexpected patch marker or trailing text: {:?}; remove it. Start each hunk with '@@'.",
+                    line
+                )));
+            }
             return Err(ToolError::Msg(format!(
-                "Line {line_num}: expected '@@' to start a patch hunk."
+                "Patch line {line_num}: expected '@@' to start a patch hunk."
             )));
         };
 
+        hunk_line += 1;
         if line.is_empty() {
             continue;
+        }
+        if is_residual_marker(line) {
+            return Err(ToolError::Msg(format!(
+                "Hunk {} (patch line {}, hunk line {}): unexpected trailing text after the hunk: {:?}; remove it. edit_patch hunks use only '@@' delimiters and accept no text such as '*** End Patch'.",
+                builder.index, line_num, hunk_line, line
+            )));
         }
         let Some(prefix) = line.chars().next() else {
             continue;
@@ -167,8 +186,8 @@ fn parse_patch(raw: &str) -> Result<Vec<PatchHunk>, ToolError> {
             '+' => HunkLine::Add(content.to_string()),
             _ => {
                 return Err(ToolError::Msg(format!(
-                    "Hunk {} (line {}): invalid hunk line prefix '{}'; expected ' ' (context), '-' (remove), '+' (add), or '@@' to start a new hunk.",
-                    builder.index, line_num, prefix
+                    "Hunk {} (patch line {}, hunk line {}): invalid hunk line prefix '{}'; offending line: {:?}; expected ' ' (context), '-' (remove), '+' (add), or '@@' to start a new hunk.",
+                    builder.index, line_num, hunk_line, prefix, line
                 )));
             }
         };
@@ -362,14 +381,14 @@ fn resolve_hunks(
                 .map(|hint| format!("\n\nClosest lines in the file:\n{hint}"))
                 .unwrap_or_default();
             return Err(ToolError::Msg(format!(
-                "Hunk {} (line {}): old lines were not found in '{}'. They must match exactly, including whitespace and indentation.\nExpected:\n{}{}",
+                "Hunk {} (patch line {}): old lines were not found in '{}'. They must match exactly, including whitespace and indentation.\nExpected:\n{}{}",
                 hunk.index, hunk.patch_line, path, expected, hint
             )));
         }
         if starts.len() > 1 {
             let locations = describe_occurrences(&content_lines, &starts, old_len);
             return Err(ToolError::Msg(format!(
-                "Hunk {} (line {}): old lines matched {} times in '{}':\n{}\n\nAdd more surrounding context to make the hunk unique.",
+                "Hunk {} (patch line {}): old lines matched {} times in '{}':\n{}\n\nAdd more surrounding context to make the hunk unique.",
                 hunk.index,
                 hunk.patch_line,
                 starts.len(),

@@ -172,6 +172,50 @@ async fn test_patch_rejects_malformed_and_empty_patches() {
 }
 
 #[tokio::test]
+async fn test_patch_reports_hunk_line_and_literal_invalid_prefix() {
+    let tmp = TempFile::new("invalid_prefix_line");
+    let original = "alpha\nbeta\n";
+    std::fs::write(tmp.path(), original).unwrap();
+    let patch = "\
+@@
+ alpha
+-beta
++BETA
+not prefixed
+";
+    let err = patch_edit(tmp.path(), patch).await.unwrap_err();
+    assert!(err.contains("No changes were applied"), "{err}");
+    assert!(err.contains("Hunk 1"), "{err}");
+    assert!(err.contains("patch line 5"), "{err}");
+    assert!(err.contains("hunk line 4"), "{err}");
+    assert!(err.contains("not prefixed"), "{err}");
+    assert!(err.contains("invalid hunk line prefix"), "{err}");
+    assert_eq!(std::fs::read_to_string(tmp.path()).unwrap(), original);
+}
+
+#[tokio::test]
+async fn test_patch_rejects_trailing_end_patch_marker() {
+    let tmp = TempFile::new("end_patch");
+    let original = "alpha\nbeta\n";
+    std::fs::write(tmp.path(), original).unwrap();
+    let patch = "\
+@@
+-alpha
++ALPHA
+
+*** End Patch
+";
+    let err = patch_edit(tmp.path(), patch).await.unwrap_err();
+    assert!(err.contains("No changes were applied"), "{err}");
+    assert!(err.contains("Hunk 1"), "{err}");
+    assert!(err.contains("trailing text"), "{err}");
+    assert!(err.contains("patch line 5"), "{err}");
+    assert!(err.contains("hunk line 4"), "{err}");
+    assert!(err.contains("*** End Patch"), "{err}");
+    assert_eq!(std::fs::read_to_string(tmp.path()).unwrap(), original);
+}
+
+#[tokio::test]
 async fn test_patch_rejects_overlapping_hunks() {
     let tmp = TempFile::new("overlap");
     let original = "a\nb\nc\n";
